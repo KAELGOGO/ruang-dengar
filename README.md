@@ -44,6 +44,7 @@ Password semua akun demo: `password`.
 | relawan@ruangdengar.test | Listener relawan, 20 tahun, terverifikasi |
 | mahasiswa@ruangdengar.test | Listener mahasiswa psikologi, 22 tahun, terverifikasi |
 | psikolog@ruangdengar.test | Psikolog, terverifikasi, bisa membuka antrean eskalasi |
+| psikolog2@ruangdengar.test | Psikolog kedua (Modul4Seeder), supaya "Oper ke psikolog" langsung dapat pasangan |
 | pending@ruangdengar.test | Listener yang belum diverifikasi admin |
 
 Setiap listener terverifikasi punya satu slot yang sedang berjalan (untuk demo "Bicara sekarang")
@@ -98,3 +99,27 @@ Setiap modul punya controller dengan komentar `TODO (Module N)`. Cari dengan `TO
 - **Jangan mengubah migration yang sudah ada di `main`.** Kalau butuh kolom baru, buat migration baru
   (`php artisan make:migration add_xxx_to_yyy_table`), supaya database teman lain tidak rusak.
 - Jalankan `php artisan test` sebelum push.
+
+## Deploy (produksi)
+
+Butuh host PHP 8.2+ dengan **disk permanen**, karena database SQLite dan sertifikat listener disimpan di disk.
+Hosting serverless seperti Vercel tidak cocok tanpa database eksternal dan object storage.
+
+Variabel lingkungan di server:
+
+- `APP_ENV=production`, `APP_DEBUG=false`, `APP_NAME="Ruang Dengar"`.
+- `APP_KEY` dari `php artisan key:generate --show`, dibuat sekali saja. **Jangan diganti**, karena isi chat
+  dienkripsi dengan key ini.
+- `APP_URL=https://<domain>` dan `SESSION_SECURE_COOKIE=true`.
+- `DEMO_PASSWORD=<rahasia>` kalau server diisi akun demo. Tanpa variabel ini seeder menolak jalan di produksi,
+  karena password demo di README bisa dibaca siapa pun.
+
+Urutan build (setiap deploy): `composer install --optimize-autoloader` (tanpa `--no-dev`, karena seeder demo
+memakai Faker dari paket dev), `npm ci`, `npm run build`, `php artisan migrate --force`, lalu
+`php artisan config:cache`, `php artisan route:cache`, `php artisan view:cache`.
+
+- Akun demo di server: jalankan `php artisan migrate:fresh --seed --force` (semua data di server terhapus).
+  Jangan taruh `db:seed` di urutan build, karena seed kedua kali gagal (email demo sudah ada).
+- Slot "sedang berjalan" di seeder hanya berlaku 3 jam, jadi jalankan perintah di atas tepat sebelum presentasi.
+- Setelah mengubah variabel lingkungan (misalnya `DEMO_PASSWORD`), jalankan `php artisan config:cache` lagi.
+- "Lupa password" butuh pengaturan `MAIL_*`. Tanpa itu, link reset hanya tertulis di log.

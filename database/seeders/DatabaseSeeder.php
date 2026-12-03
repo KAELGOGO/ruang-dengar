@@ -5,15 +5,22 @@ namespace Database\Seeders;
 use App\Models\ListenerProfile;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 /**
  * Demo accounts for local development and the presentation.
- * Every account uses the factory's default password (see README), local only.
+ * Locally every account uses the factory's default password (see README). In production that
+ * password is public knowledge, so DEMO_PASSWORD is required and replaces it.
  */
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        $demoPassword = app()->isProduction() ? config('app.demo_password') : null;
+        throw_if(app()->isProduction() && blank($demoPassword), \RuntimeException::class,
+            'Set DEMO_PASSWORD before seeding in production: the README password is public.');
+        $lastIdBefore = User::max('id') ?? 0;
+
         User::factory()->admin()->age(30)->create(['name' => 'Admin Demo', 'email' => 'admin@ruangdengar.test']);
 
         // Users, one per age tier
@@ -41,5 +48,10 @@ class DatabaseSeeder extends Seeder
         }
 
         $this->call(Modul4Seeder::class);
+
+        if ($demoPassword) {
+            // Only the accounts this run created, never existing users (query update skips the 'hashed' cast).
+            User::where('id', '>', $lastIdBefore)->update(['password' => Hash::make($demoPassword)]);
+        }
     }
 }
