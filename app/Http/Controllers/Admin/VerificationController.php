@@ -24,13 +24,13 @@ class VerificationController extends Controller
         return view('admin.verifications.index', compact('profiles'));
     }
 
-    /** Documents are on the private disk, so the admin downloads them through here. */
+    /** Documents are on a private disk (the default one, same as the upload), so the admin downloads them through here. */
     public function document(ListenerDocument $document)
     {
         // The file may have been removed from disk while its row still exists.
-        abort_unless(Storage::disk('local')->exists($document->path), 404, 'File dokumen tidak ditemukan.');
+        abort_unless(Storage::disk()->exists($document->path), 404, 'File dokumen tidak ditemukan.');
 
-        return Storage::disk('local')->download($document->path, $document->original_name);
+        return Storage::disk()->download($document->path, $document->original_name);
     }
 
     public function approve(Request $request, ListenerProfile $profile)

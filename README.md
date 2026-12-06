@@ -100,26 +100,76 @@ Setiap modul punya controller dengan komentar `TODO (Module N)`. Cari dengan `TO
   (`php artisan make:migration add_xxx_to_yyy_table`), supaya database teman lain tidak rusak.
 - Jalankan `php artisan test` sebelum push.
 
-## Deploy (produksi)
+## Deploy (Vercel + Supabase)
 
-Butuh host PHP 8.2+ dengan **disk permanen**, karena database SQLite dan sertifikat listener disimpan di disk.
-Hosting serverless seperti Vercel tidak cocok tanpa database eksternal dan object storage.
+Aplikasi jalan sebagai container di Vercel (`Dockerfile`, `Caddyfile`, `vercel.json`, diadaptasi dari
+[panduan Laravel resmi Vercel](https://vercel.com/kb/guide/laravel-php-with-docker)). Disk container Vercel tidak
+permanen, jadi database pindah ke Postgres Supabase dan sertifikat listener ke bucket private Supabase Storage (lewat API S3).
+Lokal dan tes tetap memakai SQLite dan disk `local`.
 
-Variabel lingkungan di server:
+### 1. Supabase
 
-- `APP_ENV=production`, `APP_DEBUG=false`, `APP_NAME="Ruang Dengar"`.
-- `APP_KEY` dari `php artisan key:generate --show`, dibuat sekali saja. **Jangan diganti**, karena isi chat
-  dienkripsi dengan key ini.
-- `APP_URL=https://<domain>` dan `SESSION_SECURE_COOKIE=true`.
-- `DEMO_PASSWORD=<rahasia>` kalau server diisi akun demo. Tanpa variabel ini seeder menolak jalan di produksi,
-  karena password demo di README bisa dibaca siapa pun.
+- Buat proyek di region **Southeast Asia (Singapore)**. Password database cukup huruf dan angka (tombol Generate),
+  karena karakter seperti `@ # / ?` merusak `DB_URL`.
+- Connection string: tombol **Connect** → **Session pooler** (port 5432, IPv4). Jangan pakai *transaction pooler*
+  (port 6543), karena tidak mendukung prepared statement yang dipakai Laravel.
+- Storage: buat bucket **private**, misalnya `credentials`. Lalu Storage → S3: catat endpoint dan region, buat access key.
+- Migration `enable_row_level_security` menyalakan RLS di semua tabel, supaya Data API Supabase (anon key) tidak bisa
+  membaca data. Laravel tetap bisa, karena konek sebagai pemilik tabel. **Tabel baru di migration berikutnya harus
+  ikut dinyalakan RLS-nya.** `tests/Feature/SupabaseRlsTest.php` menangkap yang lupa kalau tes dijalankan di Postgres.
 
-Urutan build (setiap deploy): `composer install --optimize-autoloader` (tanpa `--no-dev`, karena seeder demo
-memakai Faker dari paket dev), `npm ci`, `npm run build`, `php artisan migrate --force`, lalu
-`php artisan config:cache`, `php artisan route:cache`, `php artisan view:cache`.
+### 2. Vercel
 
-- Akun demo di server: jalankan `php artisan migrate:fresh --seed --force` (semua data di server terhapus).
-  Jangan taruh `db:seed` di urutan build, karena seed kedua kali gagal (email demo sudah ada).
-- Slot "sedang berjalan" di seeder hanya berlaku 3 jam, jadi jalankan perintah di atas tepat sebelum presentasi.
-- Setelah mengubah variabel lingkungan (misalnya `DEMO_PASSWORD`), jalankan `php artisan config:cache` lagi.
+Import repo di Vercel (Add New → Project). Isi Settings → Environment Variables:
+
+| Variabel | Isi |
+|---|---|
+| `APP_KEY` | Hasil `php artisan key:generate --show --no-ansi`, dibuat sekali. **Jangan diganti**: isi chat dienkripsi dengan key ini. |
+| `APP_NAME` | `Ruang Dengar` |
+| `APP_URL` | `https://<nama-proyek>.vercel.app` |
+| `SESSION_SECURE_COOKIE` | `true` |
+| `DB_CONNECTION` | `pgsql` |
+| `DB_URL` | Connection string session pooler, ditambah `?sslmode=require` di ujungnya |
+| `FILESYSTEM_DISK` | `s3` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Access key Storage S3 |
+| `AWS_DEFAULT_REGION` | Region proyek Supabase, misalnya `ap-southeast-1` |
+| `AWS_BUCKET` | Nama bucket, misalnya `credentials` |
+| `AWS_ENDPOINT` | `https://<project-ref>.storage.supabase.co/storage/v1/s3` |
+| `AWS_USE_PATH_STYLE_ENDPOINT` | `true` |
+
+`APP_ENV=production`, `APP_DEBUG=false`, dan `LOG_CHANNEL=stderr` sudah diset di `Dockerfile`. Session dan cache
+memakai database (default). Set juga Settings → Functions → Function Regions ke **Singapore (sin1)**, supaya dekat dengan
+Supabase (default Vercel: Washington, iad1).
+Setelah mengubah variabel, lakukan **Redeploy**.
+
+### 3. Isi database (dari laptop)
+
+Container tidak menjalankan migration saat start, dan seeder demo butuh Faker yang tidak ikut di image. Jadi migration
+dan seed dijalankan dari laptop ke Supabase (PowerShell, di folder proyek):
+
+```powershell
+function Read-Secret($label) { [Net.NetworkCredential]::new('', (Read-Host $label -AsSecureString)).Password }
+$env:APP_ENV = "production"; $env:DB_CONNECTION = "pgsql"
+$env:DB_URL = Read-Secret "DB_URL"
+$env:APP_KEY = Read-Secret "APP_KEY (sama persis dengan di Vercel)"
+$env:DEMO_PASSWORD = Read-Secret "DEMO_PASSWORD"
+php -d extension=pdo_pgsql artisan migrate:fresh --seed --force
+```
+
+- **`APP_KEY` harus sama dengan di Vercel**, karena seeder membuat pesan chat terenkripsi. Kalau beda, chat demo gagal dibuka.
+- `DEMO_PASSWORD` wajib di produksi, karena password demo di README bisa dibaca siapa pun.
+- `migrate:fresh` menghapus semua data di Supabase. Kalau hanya ada migration baru, pakai `migrate --force`.
+- Slot "sedang berjalan" di seeder hanya berlaku 3 jam, jadi jalankan tepat sebelum presentasi.
+- Tutup terminal itu setelah selesai, supaya variabel produksi tidak terpakai saat ngoding.
+
+### 4. Cek setelah deploy
+
+Buka `/` dan `/login`, login dengan akun demo (password = `DEMO_PASSWORD`), lalu buka satu chat. Upload satu sertifikat
+dari `pending@ruangdengar.test`, lalu unduh dari akun admin. Ini membuktikan koneksi ke Supabase Storage.
+
+### Batasan
+
+- Vercel menolak request di atas 4,5 MB, jadi sertifikat 4,5–5 MB gagal diunggah di server walaupun aplikasi mengizinkan 5 MB.
+- Proyek Supabase gratis di-pause kalau tidak dipakai sekitar seminggu. Buka dashboard dan Restore sebelum presentasi.
+- Container tidur setelah 5 menit tanpa trafik, jadi request pertama sesudahnya lebih lambat.
 - "Lupa password" butuh pengaturan `MAIL_*`. Tanpa itu, link reset hanya tertulis di log.

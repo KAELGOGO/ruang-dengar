@@ -59,7 +59,7 @@ class ProfileController extends Controller
         $profile = $request->user()->listenerProfile()->firstOrCreate();
         $file = $request->file('document');
 
-        // "local" disk = storage/app/private, not reachable from the browser.
+        // Default disk: "local" (storage/app/private) or, in production, a private S3 bucket. Never public.
         $path = $file->store('credentials');
 
         $profile->documents()->create([

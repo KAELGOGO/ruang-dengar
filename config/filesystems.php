@@ -56,7 +56,11 @@ return [
             'url' => env('AWS_URL'),
             'endpoint' => env('AWS_ENDPOINT'),
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
-            'throw' => false,
+            // Supabase's S3 API does not list the SDK's default CRC32 checksums as supported: send them only when required.
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            // A failed upload must error out, not save a document row that points at nothing.
+            'throw' => true,
             'report' => false,
         ],
 
