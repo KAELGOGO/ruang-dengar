@@ -151,7 +151,8 @@ class Listener extends Akun {
         const id = html.slice(html.indexOf(email)).match(/verifications\/(\d+)\/approve/)?.[1];
         if (!html.includes(email) || !id) throw new Error(`${this.nama}: tidak muncul di verifikasi (unggah HTTP ${unggah.status})`);
         const setuju = await admin.req(`/admin/verifications/${id}/approve`, { credential_level });
-        if (setuju.status !== 302) throw new Error(`${this.nama}: gagal disetujui (HTTP ${setuju.status})`);
+        const masihMenunggu = (await (await this.req('/listener/slots')).text()).includes('Slot baru dipakai setelah');
+        if (setuju.status !== 302 || masihMenunggu) throw new Error(`${this.nama}: gagal disetujui (unggah HTTP ${unggah.status})`);
     }
 
     /** One two-hour slot starting at the next minute (the longest the app allows). */
@@ -256,7 +257,15 @@ for (const l of tambahan) {
     await l.daftar(password, admin).then(() => siap(l)).catch((e) => console.log(`TAMBAHAN GAGAL ${e.message}`));
 }
 await sari.segarkan();
-if (process.argv.includes('--siapkan')) process.exit(0);
+if (process.argv.includes('--siapkan')) {
+    // Leftover test chats of the demo user muda@ still hold a listener each: end them once.
+    const muda = new Akun('muda');
+    await muda.login(password);
+    await muda.segarkan();
+    for (const id of muda.sesi) console.log(`muda: akhiri sesi ${id}, HTTP ${(await muda.req(`/sessions/${id}/end`, { ok: 1 })).status}`);
+    for (const l of lama) console.log(`${l.nama}: ${await l.bukaSlot()}`);
+    process.exit(0);
+}
 console.log('Siap. KAMU JADI PENGGUNA: login muda@ atau remaja@, tekan "Bicara sekarang".');
 console.log('Biarkan jendela ini terbuka. Ctrl+C untuk berhenti.');
 
@@ -264,6 +273,11 @@ async function layani(akun) {
     try {
         await akun.segarkan();
         if (akun === sari) await sari.booking();
+        // Session over: open a new slot, so "Bicara sekarang" keeps finding someone.
+        if (akun !== sari && !akun.sesi.length && Date.now() - (akun.cekSlot ?? 0) > 20000) {
+            akun.cekSlot = Date.now();
+            await akun.bukaSlot();
+        }
         for (const id of akun.sesi) {
             // Sari's chats belong to the human listener, so the scripted listeners keep out.
             if (akun === sari || !sari.sesi.includes(id)) await akun.giliran(id);
