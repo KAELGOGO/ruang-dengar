@@ -5,9 +5,18 @@
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 
-const BASE = (process.argv[2] ?? 'https://ruang-dengar-alpha.vercel.app').replace(/\/$/, '');
+const BASE = (process.argv.slice(2).find((a) => a.startsWith('http')) ?? 'https://ruang-dengar-alpha.vercel.app').replace(/\/$/, '');
 const LISTENER = ['relawan', 'mahasiswa', 'psikolog', 'psikolog2'];
 const PENGGUNA = 'dewasa';
+// Extra demo listeners, created on the first run: every session uses up one listener's slot.
+const TAMBAHAN = [
+    ['raka', 'Raka (relawan, 21)', '2005-03-10', 'volunteer'],
+    ['putri', 'Putri (mhs psikologi, 22)', '2004-05-20', 'psych_student'],
+    ['galih', 'Galih (relawan, 23)', '2003-08-14', 'volunteer'],
+    ['maya', 'Dr. Maya (psikolog)', '1988-02-11', 'psychologist'],
+    ['andi', 'Dr. Andi (psikolog)', '1985-06-02', 'psychologist'],
+    ['rina', 'Dr. Rina (psikolog)', '1990-09-25', 'psychologist'],
+];
 
 const KRISIS_RELAWAN = [
     'Makasih sudah berani bilang ini ke aku. Aku khawatir sama kamu, dan aku tetap di sini. Sekarang kamu lagi di tempat yang aman? Kontak Healing119 ada di samping chat ini, dan aku mau hubungkan kamu ke psikolog ya.',
@@ -75,7 +84,7 @@ class Akun {
         if (form) headers['X-XSRF-TOKEN'] = decodeURIComponent(this.cookies.get('XSRF-TOKEN') ?? '');
         const res = await fetch(BASE + path, {
             method: form ? 'POST' : 'GET',
-            body: form ? new URLSearchParams(form) : undefined,
+            body: form && !(form instanceof FormData) ? new URLSearchParams(form) : form ?? undefined,
             headers,
             redirect: 'manual',
             signal: AbortSignal.timeout(30000),
@@ -117,15 +126,41 @@ class Akun {
 }
 
 class Listener extends Akun {
-    psikolog = this.nama.startsWith('psikolog');
+    constructor(nama, data = null) {
+        super(nama);
+        this.data = data;
+        this.psikolog = data ? data[3] === 'psychologist' : nama.startsWith('psikolog');
+    }
 
-    /** One two-hour slot starting two minutes from now (the longest the app allows). */
+    /** Extra listeners only: register, upload a certificate, and let the demo admin approve it. */
+    async daftar(password, admin) {
+        const [, name, birth_date, credential_level] = this.data;
+        const email = `${this.nama}@ruangdengar.test`;
+        try {
+            await this.login(password);
+        } catch {
+            this.cookies.clear();
+            await this.req('/register');
+            await this.req('/register', { name, email, birth_date, register_as: 'listener', password, password_confirmation: password });
+        }
+        if (!(await (await this.req('/listener/slots')).text()).includes('Slot baru dipakai setelah')) return;
+        const berkas = new FormData();
+        berkas.set('document', new Blob(['%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'], { type: 'application/pdf' }), 'sertifikat-demo.pdf');
+        const unggah = await this.req('/listener/documents', berkas);
+        const html = await (await admin.req('/admin/verifications')).text();
+        const id = html.slice(html.indexOf(email)).match(/verifications\/(\d+)\/approve/)?.[1];
+        if (!html.includes(email) || !id) throw new Error(`${this.nama}: tidak muncul di verifikasi (unggah HTTP ${unggah.status})`);
+        const setuju = await admin.req(`/admin/verifications/${id}/approve`, { credential_level });
+        if (setuju.status !== 302) throw new Error(`${this.nama}: gagal disetujui (HTTP ${setuju.status})`);
+    }
+
+    /** One two-hour slot starting at the next minute (the longest the app allows). */
     async bukaSlot() {
         const jam = (menit) => new Intl.DateTimeFormat('sv-SE', {
             timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short',
         }).format(new Date(Date.now() + menit * 60000)).split(' ');
-        const [date, start_time] = jam(2);
-        const [, end_time] = jam(122);
+        const [date, start_time] = jam(1);
+        const [, end_time] = jam(121);
         await this.req('/listener/slots', { date, start_time, end_time });
         const html = await (await this.req('/listener/slots')).text();
         if (html.includes('ditambahkan')) return `slot ${start_time}-${end_time} dibuka`;
@@ -200,38 +235,48 @@ async function tanyaPassword() {
 const password = await tanyaPassword();
 console.log(`Situs: ${BASE}`);
 const sari = new Pengguna(PENGGUNA);
-const listeners = LISTENER.map((n) => new Listener(n));
-const semua = [sari, ...listeners];
+const lama = LISTENER.map((n) => new Listener(n));
+const tambahan = TAMBAHAN.map((d) => new Listener(d[0], d));
+const listeners = [];
+const siap = async (l) => {
+    const slot = await l.bukaSlot();
+    listeners.push(l);
+    console.log(`${l.nama}: login OK, ${slot}`);
+};
 try {
-    for (const l of listeners) {
-        await l.login(password);
-        console.log(`${l.nama}: login OK, ${await l.bukaSlot()}`);
-    }
-    await sari.login(password);
-    console.log(`${sari.nama} (Sari): login OK`);
+    await Promise.all([sari.login(password), ...lama.map((l) => l.login(password).then(() => siap(l)))]);
 } catch (e) {
     console.error(e.message);
     process.exit(1);
 }
+const admin = new Akun('admin');
+await admin.login(password);
+for (const l of tambahan) {
+    // One failing extra must not stop the demo.
+    await l.daftar(password, admin).then(() => siap(l)).catch((e) => console.log(`TAMBAHAN GAGAL ${e.message}`));
+}
+await sari.segarkan();
+if (process.argv.includes('--siapkan')) process.exit(0);
 console.log('Siap. KAMU JADI PENGGUNA: login muda@ atau remaja@, tekan "Bicara sekarang".');
 console.log('Biarkan jendela ini terbuka. Ctrl+C untuk berhenti.');
 
-// Requests go one at a time on purpose: the server handles only a few at once.
-// Every round reads the open chats, but refreshes the session list of just one account.
-for (let putaran = 0; ; putaran++) {
-    const giliran = semua[putaran % semua.length];
-    for (const akun of semua) {
-        try {
-            if (akun === giliran) await akun.segarkan();
-            if (akun === sari && akun === giliran) await sari.booking();
-            for (const id of akun.sesi) {
-                // Sari's chats belong to the human listener, so the scripted listeners keep out.
-                if (akun === sari || !sari.sesi.includes(id)) await akun.giliran(id);
-            }
-        } catch (e) {
-            console.log(`${akun.nama}: ${e.message}, mencoba lagi`);
-            if (e.loginLagi) await akun.login(password).catch((err) => console.log(err.message));
+async function layani(akun) {
+    try {
+        await akun.segarkan();
+        if (akun === sari) await sari.booking();
+        for (const id of akun.sesi) {
+            // Sari's chats belong to the human listener, so the scripted listeners keep out.
+            if (akun === sari || !sari.sesi.includes(id)) await akun.giliran(id);
         }
+    } catch (e) {
+        console.log(`${akun.nama}: ${e.message}, mencoba lagi`);
+        if (e.loginLagi) await akun.login(password).catch((err) => console.log(err.message));
     }
+}
+
+// Three accounts at a time: the server handles only a few requests at once.
+for (;;) {
+    const semua = [sari, ...listeners];
+    for (let i = 0; i < semua.length; i += 3) await Promise.all(semua.slice(i, i + 3).map(layani));
     await new Promise((r) => setTimeout(r, 500));
 }

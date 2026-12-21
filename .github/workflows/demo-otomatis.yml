@@ -9,13 +9,21 @@ permissions:
 concurrency:
   group: demo-otomatis
   cancel-in-progress: true
+env:
+  DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+  TZ: Asia/Jakarta
 jobs:
+  # A separate job, so its log can be read while the long job is still running.
+  siapkan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/demo-otomatis.mjs --siapkan
   jalan:
     runs-on: ubuntu-latest
     timeout-minutes: 130
+    needs: siapkan
     steps:
       - uses: actions/checkout@v4
       - run: node scripts/demo-otomatis.mjs
-        env:
-          DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
-          TZ: Asia/Jakarta
