@@ -7,9 +7,14 @@ class U { constructor(n) { this.n = n; this.c = new Map(); }
   async in() { await this.r('/login'); const r = await this.r('/login', { email: `${this.n}@ruangdengar.test`, password: P }); this.ok = r.headers.get('location'); return this; }
   async t(p) { return (await (await this.r(p)).text()); } }
 const teks = (h) => h.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const u = await new U('raka').in();
-console.log('CEK profil:', teks(await u.t('/listener/profile')).match(/Status verifikasi.{0,60}/)?.[0]);
-const d = new FormData(); d.set('document', new Blob(['%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'], { type: 'application/pdf' }), 'sertifikat-demo.pdf');
-const r = await u.r('/listener/documents', d); console.log('CEK unggah: HTTP', r.status, r.headers.get('location') ?? teks(await r.text()).slice(0, 200));
-console.log('CEK dokumen:', teks(await u.t('/listener/profile')).match(/Dokumen kredensial.{0,220}/)?.[0]);
-const a = await new U('admin').in(); const v = teks(await a.t('/admin/verifications')); console.log('CEK admin:', v.slice(v.indexOf('Verifikasi listener'), v.indexOf('Verifikasi listener') + 900));
+const Z = (ms) => new Promise((r) => setTimeout(r, ms));
+for (const n of ['muda', 'remaja']) {
+  const u = await new U(n).in(); const b = await u.r('/booking', { topic: 'cerita', now: 1 });
+  const h = await u.t(new URL(b.headers.get('location'), B).pathname);
+  console.log(`CEK ${n} booking: ${h.match(/Sesi berhasil[^<]*|Belum ada[^<]*/)?.[0].trim() ?? 'HTTP ' + b.status}`);
+  const id = [...(await u.t('/sessions')).matchAll(/sessions\/(\d+)\/cancel/g)].map((m) => +m[1]).sort((a, c) => c - a)[0]; if (!id) continue;
+  if (n === 'muda') { console.log('CEK muda batal:', (await u.r(`/sessions/${id}/cancel`, { x: 1 })).status); continue; }
+  const t0 = Date.now(); await u.r(`/sessions/${id}/messages`, { body: 'Halo' }); let p = [];
+  while (p.length < 2 && Date.now() - t0 < 60000) { await Z(1000); p = JSON.parse(await u.t(`/sessions/${id}/messages`)).pesan; }
+  console.log(`CEK balasan setelah ${((Date.now() - t0) / 1000).toFixed(0)} dtk: ${p[1]?.body ?? 'TIDAK ADA'} (${p.length - 1} pesan)`);
+  console.log('CEK akhiri:', (await u.r(`/sessions/${id}/end`, { x: 1 })).status); }
