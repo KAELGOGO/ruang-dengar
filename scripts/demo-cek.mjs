@@ -7,14 +7,5 @@ class U { constructor(n) { this.n = n; this.c = new Map(); }
   async in() { await this.r('/login'); const r = await this.r('/login', { email: `${this.n}@ruangdengar.test`, password: P }); this.ok = r.headers.get('location'); return this; }
   async t(p) { return (await (await this.r(p)).text()); } }
 const teks = (h) => h.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const Z = (ms) => new Promise((r) => setTimeout(r, ms));
-for (const n of ['muda', 'remaja']) {
-  const u = await new U(n).in(); const b = await u.r('/booking', { topic: 'cerita', now: 1 });
-  const h = await u.t(new URL(b.headers.get('location'), B).pathname);
-  console.log(`CEK ${n} booking: ${h.match(/Sesi berhasil[^<]*|Belum ada[^<]*/)?.[0].trim() ?? 'HTTP ' + b.status}`);
-  const id = [...(await u.t('/sessions')).matchAll(/sessions\/(\d+)\/cancel/g)].map((m) => +m[1]).sort((a, c) => c - a)[0]; if (!id) continue;
-  if (n === 'muda') { console.log('CEK muda batal:', (await u.r(`/sessions/${id}/cancel`, { x: 1 })).status); continue; }
-  const t0 = Date.now(); await u.r(`/sessions/${id}/messages`, { body: 'Halo' }); let p = [];
-  while (p.length < 2 && Date.now() - t0 < 60000) { await Z(1000); p = JSON.parse(await u.t(`/sessions/${id}/messages`)).pesan; }
-  console.log(`CEK balasan setelah ${((Date.now() - t0) / 1000).toFixed(0)} dtk: ${p[1]?.body ?? 'TIDAK ADA'} (${p.length - 1} pesan)`);
-  console.log('CEK akhiri:', (await u.r(`/sessions/${id}/end`, { x: 1 })).status); }
+for (const n of ['psikolog', 'psikolog2', 'relawan', 'mahasiswa']) {
+  const u = await new U(n).in(); const t = teks(await u.t('/listener/slots')); console.log(`CEK ${n}: ${t.split('Slot mendatang')[1]?.split('Ruang Dengar adalah')[0].trim()}`); }
