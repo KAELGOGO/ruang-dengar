@@ -38,6 +38,13 @@ class AvailabilitySlot extends Model
         $query->where('ends_at', '>', now())->orderBy('starts_at');
     }
 
+    /** Slots still in use or bookable: once its session is over, a slot no longer blocks a new one. */
+    public function scopeNotFinished(Builder $query): void
+    {
+        $query->whereDoesntHave('counselingSession', fn (Builder $s) => $s
+            ->whereNotIn('status', [CounselingSession::SCHEDULED, CounselingSession::ACTIVE]));
+    }
+
     /** Slots that share any minute with [$starts, $ends); touching edges do not overlap. */
     public function scopeOverlapping(Builder $query, CarbonInterface $starts, CarbonInterface $ends): void
     {

@@ -66,6 +66,22 @@ class Modul2JadwalTest extends TestCase
         $this->assertSame(2, $listener->availabilitySlots()->count());
     }
 
+    public function test_a_listener_can_open_a_new_slot_once_the_session_is_over(): void
+    {
+        $listener = $this->listener();
+        $slot = $listener->availabilitySlots()->create(['starts_at' => now()->subHour(), 'ends_at' => now()->addHour()]);
+        $session = new CounselingSession(['topic' => 'cerita', 'scheduled_at' => now()->subHour()]);
+        $session->forceFill([
+            'user_id' => User::factory()->age(20)->create()->id, 'listener_id' => $listener->id,
+            'availability_slot_id' => $slot->id, 'status' => CounselingSession::ACTIVE,
+        ])->save();
+        $form = $this->slotForm('09:05', '10:00', '2026-11-24');
+
+        $this->actingAs($listener)->post(route('listener.slots.store'), $form)->assertSessionHasErrors('start_time');
+        $session->forceFill(['status' => CounselingSession::ENDED])->save();
+        $this->actingAs($listener)->post(route('listener.slots.store'), $form)->assertSessionHasNoErrors();
+    }
+
     public function test_slot_duration_must_be_between_30_and_120_minutes(): void
     {
         $listener = $this->listener();

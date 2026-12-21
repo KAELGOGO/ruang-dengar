@@ -80,7 +80,7 @@ class SlotController extends Controller
             ]);
         }
 
-        if ($request->user()->availabilitySlots()->overlapping($startsAt, $endsAt)->exists()) {
+        if ($request->user()->availabilitySlots()->overlapping($startsAt, $endsAt)->notFinished()->exists()) {
             throw ValidationException::withMessages(['start_time' => 'Slot ini bertumpuk dengan slotmu yang lain.']);
         }
     }
