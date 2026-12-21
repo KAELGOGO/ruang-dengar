@@ -1,0 +1,15 @@
+name: Demo cek
+on:
+  push:
+    branches: [demo-cek]
+permissions:
+  contents: read
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/demo-cek.mjs
+        env:
+          DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
