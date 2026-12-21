@@ -1,0 +1,21 @@
+# Demo only: plays the other side of the chats for about two hours (see scripts/demo-otomatis.mjs).
+# Runs on every push to this branch; never on main. Needs the DEMO_PASSWORD repository secret.
+name: Demo otomatis
+on:
+  push:
+    branches: [demo-otomatis]
+permissions:
+  contents: read
+concurrency:
+  group: demo-otomatis
+  cancel-in-progress: true
+jobs:
+  jalan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/demo-otomatis.mjs
+        env:
+          DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+          TZ: Asia/Jakarta

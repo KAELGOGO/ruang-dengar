@@ -1,0 +1,237 @@
+// Demo only: plays the other side of every chat with canned lines, through the normal web pages.
+// - You log in as a user (muda@, remaja@): the listener accounts answer you.
+// - You log in as a listener: Sari (dewasa@) books a session, chats, and mentions a crisis keyword.
+// Usage: node scripts/demo-otomatis.mjs [base url]
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+
+const BASE = (process.argv[2] ?? 'https://ruang-dengar-alpha.vercel.app').replace(/\/$/, '');
+const LISTENER = ['relawan', 'mahasiswa', 'psikolog', 'psikolog2'];
+const PENGGUNA = 'dewasa';
+
+const KRISIS_RELAWAN = [
+    'Makasih sudah berani bilang ini ke aku. Aku khawatir sama kamu, dan aku tetap di sini. Sekarang kamu lagi di tempat yang aman? Kontak Healing119 ada di samping chat ini, dan aku mau hubungkan kamu ke psikolog ya.',
+    'Aku tetap nemenin kamu. Kalau kamu merasa dalam bahaya, tolong hubungi 119 ext 8 sekarang juga ya. Psikolog juga siap bantu kamu.',
+];
+const KRISIS_PSIKOLOG = [
+    'Terima kasih sudah jujur, itu butuh keberanian. Saya di sini bersama kamu. Apakah sekarang kamu aman, dan ada orang yang bisa menemani di dekatmu?',
+    'Kita hadapi ini pelan-pelan. Kalau dorongan itu terasa kuat, tolong segera hubungi 119 ext 8 ya. Saya tetap di sini.',
+];
+// First match wins. Crisis messages are recognised by the app's own flag, not by this list.
+const ATURAN = [
+    [/makasih|terima kasih|thank/, ['Sama-sama. Makasih juga sudah percaya buat cerita. Kapan pun butuh teman ngobrol, kami ada di sini.']],
+    [/tugas|kuliah|skripsi|ujian|nilai|dosen|sekolah|deadline|belajar/, [
+        'Kedengarannya beban belajarmu lagi numpuk banget ya. Dari semuanya, bagian mana yang paling bikin kamu kepikiran?',
+        'Wajar kok kalau capek. Boleh kita pecah pelan-pelan: apa satu hal kecil yang bisa kamu selesaikan hari ini?',
+    ]],
+    [/keluarga|orang ?tua|ibu|ayah|mama|papa|pacar|teman|sahabat|putus/, [
+        'Pasti berat kalau masalahnya sama orang yang dekat. Biasanya apa yang terjadi sampai kamu merasa begitu?',
+        'Aku ngerti. Menurutmu, apa yang paling kamu butuhkan dari mereka sekarang?',
+    ]],
+    [/cemas|takut|panik|sedih|capek|lelah|stres|pusing|nangis|sendiri|kesepian|berat/, [
+        'Makasih sudah cerita. Perasaan kayak gitu berat, dan wajar kalau kamu capek. Sejak kapan kamu mulai merasa begini?',
+        'Aku dengar kamu. Ada momen tertentu yang bikin rasanya makin berat?',
+    ]],
+    [/^(halo|hai|hi|hey|pagi|siang|malam|permisi|tes)/, ['Halo! Aku siap dengerin. Hari ini gimana rasanya? Cerita pelan-pelan aja, nggak usah buru-buru.']],
+];
+const UMUM = [
+    'Aku dengerin. Boleh cerita lebih banyak soal itu?',
+    'Makasih sudah cerita. Waktu itu terjadi, apa yang kamu rasakan?',
+    'Aku paham. Apa yang biasanya bikin kamu merasa sedikit lebih baik?',
+    'Nggak apa-apa, ambil waktumu. Aku masih di sini.',
+];
+
+// Sari's lines, one per message she receives. The first one opens the chat.
+const CERITA_SARI = [
+    'Halo, aku Sari. Lagi butuh teman cerita nih.',
+    'Akhir-akhir ini kerjaan numpuk, dan aku susah tidur.',
+    'Udah sebulan kayaknya. Capek terus, tapi aku nggak enak cerita ke keluarga.',
+    'Jujur, kadang aku pengen mati aja.',
+    'Iya, aku mau kalau dibantu psikolog.',
+    'Makasih ya, sudah mau dengerin aku.',
+];
+const CERITA_SARI_PSIKOLOG = [
+    'Halo Dok, makasih sudah mau bantu aku.',
+    'Tadi aku sudah cerita ke relawan, aku susah tidur dan capek terus.',
+    'Sekarang aku di rumah, ada kakakku yang nemenin.',
+    'Baik Dok, aku mau coba sarannya.',
+    'Makasih banyak Dok, rasanya lebih tenang.',
+];
+
+const jamSekarang = () => new Date().toLocaleTimeString('id-ID');
+
+class Akun {
+    constructor(nama) {
+        this.nama = nama;
+        this.cookies = new Map();
+        this.sesi = [];
+    }
+
+    async req(path, form, json = false) {
+        const headers = {
+            Cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '),
+            Accept: json ? 'application/json' : 'text/html',
+        };
+        if (form) headers['X-XSRF-TOKEN'] = decodeURIComponent(this.cookies.get('XSRF-TOKEN') ?? '');
+        const res = await fetch(BASE + path, {
+            method: form ? 'POST' : 'GET',
+            body: form ? new URLSearchParams(form) : undefined,
+            headers,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(30000),
+        });
+        for (const c of res.headers.getSetCookie()) {
+            const [pasangan] = c.split(';');
+            const i = pasangan.indexOf('=');
+            this.cookies.set(pasangan.slice(0, i), pasangan.slice(i + 1));
+        }
+        return res;
+    }
+
+    async login(password) {
+        this.cookies.clear();
+        await this.req('/login');
+        const res = await this.req('/login', { email: `${this.nama}@ruangdengar.test`, password });
+        const tujuan = new URL(res.headers.get('location') ?? '/login', BASE).pathname;
+        if (res.status !== 302 || tujuan === '/login' || tujuan === '/') {
+            throw new Error(`Login ${this.nama} gagal (HTTP ${res.status}). Cek DEMO_PASSWORD.`);
+        }
+    }
+
+    /** Refreshes the list of open sessions; history is left out. */
+    async segarkan() {
+        const res = await this.req('/sessions');
+        if (res.status !== 200) throw Object.assign(new Error('sesi login habis'), { loginLagi: true });
+        const [mendatang] = (await res.text()).split('Riwayat');
+        this.sesi = [...new Set([...mendatang.matchAll(/\/sessions\/(\d+)\/chat/g)].map((m) => m[1]))];
+    }
+
+    async baca(id) {
+        return (await this.req(`/sessions/${id}/messages`, null, true)).json();
+    }
+
+    async kirim(id, body) {
+        const res = await this.req(`/sessions/${id}/messages`, { body }, true);
+        console.log(`${jamSekarang()}  ${this.nama}: ${res.status === 201 ? body : `gagal kirim (HTTP ${res.status})`}`);
+    }
+}
+
+class Listener extends Akun {
+    psikolog = this.nama.startsWith('psikolog');
+
+    /** One two-hour slot starting two minutes from now (the longest the app allows). */
+    async bukaSlot() {
+        const jam = (menit) => new Intl.DateTimeFormat('sv-SE', {
+            timeZone: 'Asia/Jakarta', dateStyle: 'short', timeStyle: 'short',
+        }).format(new Date(Date.now() + menit * 60000)).split(' ');
+        const [date, start_time] = jam(2);
+        const [, end_time] = jam(122);
+        await this.req('/listener/slots', { date, start_time, end_time });
+        const html = await (await this.req('/listener/slots')).text();
+        if (html.includes('ditambahkan')) return `slot ${start_time}-${end_time} dibuka`;
+        // The page's help text also says "bertumpuk", so match the whole error sentence.
+        return html.includes('Slot ini bertumpuk') ? 'sudah punya slot di jam ini' : 'slot TIDAK terbuka, cek menu Jadwal';
+    }
+
+    async giliran(id) {
+        const { pesan, eskalasi } = await this.baca(id);
+        const terakhir = pesan.at(-1);
+        // Answers only when the user spoke last: never greets first (that would lock "Batalkan"),
+        // and stays quiet when a human already answered from the same account.
+        if (terakhir?.dari === 'pengguna') return this.kirim(id, this.pilih(pesan));
+        if (terakhir && !this.psikolog && !eskalasi && pesan.some((p) => p.flagged)) {
+            await this.req(`/sessions/${id}/escalate`, { reason: 'Pengguna menyebut keinginan mengakhiri hidup, perlu ditangani psikolog.' });
+            console.log(`${jamSekarang()}  ${this.nama}: menekan "Oper ke psikolog"`);
+        }
+    }
+
+    pilih(pesan) {
+        const terakhir = pesan.at(-1);
+        const teks = terakhir.body.toLowerCase().trim();
+        const krisis = this.psikolog ? KRISIS_PSIKOLOG : KRISIS_RELAWAN;
+        const daftar = terakhir.flagged ? krisis : ATURAN.find(([pola]) => pola.test(teks))?.[1] ?? UMUM;
+        const sudah = new Set(pesan.filter((p) => p.punya_saya).map((p) => p.body));
+        return [...daftar, ...(terakhir.flagged ? [] : UMUM)].find((b) => !sudah.has(b)) ?? daftar.at(-1);
+    }
+}
+
+class Pengguna extends Akun {
+    denganPsikolog = new Map();
+    selesai = false;
+
+    /** Books one session per run, as soon as a listener's slot has started. */
+    async booking() {
+        if (this.selesai || this.sesi.length) return;
+        await this.req('/booking', { topic: 'cerita', now: 1 });
+        const nama = (await (await this.req('/sessions')).text()).match(/Sesi berhasil dibuat bersama ([^<]+)\.\s*</)?.[1];
+        if (!nama) return;
+        this.selesai = true;
+        const email = { Dimas: 'relawan', Nadia: 'mahasiswa', 'Dr. Laras': 'psikolog', 'Dr. Bayu': 'psikolog2' }[nama.split(' (')[0]];
+        console.log(`\n>>> KAMU JADI LISTENER: login ${email ?? nama}@ruangdengar.test, buka Sesi saya, chat dengan Sari.\n`);
+        await this.segarkan();
+    }
+
+    async giliran(id) {
+        if (!this.denganPsikolog.has(id)) {
+            const html = await (await this.req(`/sessions/${id}/chat`)).text();
+            this.denganPsikolog.set(id, /Chat dengan[^<]*\(psikolog\)/.test(html));
+        }
+        const psikolog = this.denganPsikolog.get(id);
+        const { pesan } = await this.baca(id);
+        // With the psychologist she waits for the first message; otherwise she opens the chat.
+        if (pesan.at(-1)?.dari === 'pengguna' || (!pesan.length && psikolog)) return;
+        const cerita = psikolog ? CERITA_SARI_PSIKOLOG : CERITA_SARI;
+        const urutan = pesan.filter((p) => p.punya_saya).length;
+        await this.kirim(id, cerita[Math.min(urutan, cerita.length - 1)]);
+    }
+}
+
+async function tanyaPassword() {
+    if (process.env.DEMO_PASSWORD) return process.env.DEMO_PASSWORD;
+    process.stdout.write('DEMO_PASSWORD (tidak tampil saat diketik), lalu Enter: ');
+    const bisu = new Writable({ write: (_c, _e, cb) => cb() });
+    const rl = createInterface({ input: process.stdin, output: bisu, terminal: true });
+    const jawaban = (await rl.question('')).trim();
+    rl.close();
+    console.log(`(${jawaban.length} karakter)`);
+    return jawaban;
+}
+
+const password = await tanyaPassword();
+console.log(`Situs: ${BASE}`);
+const sari = new Pengguna(PENGGUNA);
+const listeners = LISTENER.map((n) => new Listener(n));
+const semua = [sari, ...listeners];
+try {
+    for (const l of listeners) {
+        await l.login(password);
+        console.log(`${l.nama}: login OK, ${await l.bukaSlot()}`);
+    }
+    await sari.login(password);
+    console.log(`${sari.nama} (Sari): login OK`);
+} catch (e) {
+    console.error(e.message);
+    process.exit(1);
+}
+console.log('Siap. KAMU JADI PENGGUNA: login muda@ atau remaja@, tekan "Bicara sekarang".');
+console.log('Biarkan jendela ini terbuka. Ctrl+C untuk berhenti.');
+
+// Requests go one at a time on purpose: the server handles only a few at once.
+// Every round reads the open chats, but refreshes the session list of just one account.
+for (let putaran = 0; ; putaran++) {
+    const giliran = semua[putaran % semua.length];
+    for (const akun of semua) {
+        try {
+            if (akun === giliran) await akun.segarkan();
+            if (akun === sari && akun === giliran) await sari.booking();
+            for (const id of akun.sesi) {
+                // Sari's chats belong to the human listener, so the scripted listeners keep out.
+                if (akun === sari || !sari.sesi.includes(id)) await akun.giliran(id);
+            }
+        } catch (e) {
+            console.log(`${akun.nama}: ${e.message}, mencoba lagi`);
+            if (e.loginLagi) await akun.login(password).catch((err) => console.log(err.message));
+        }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+}
